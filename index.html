@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JARVIS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3f6fa;--panel:#fff;--ink:#0d1b2a;--mute:#5b6b7c;--acc:#0a84c6;--line:#d5dde6;--bubble:#e6eef6}
+@media (prefers-color-scheme:dark){:root{--bg:#050d16;--panel:#0b1826;--ink:#dff3ff;--mute:#7f9bb3;--acc:#2fd0ff;--line:#17324a;--bubble:#0f2236}}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif;display:flex;flex-direction:column;position:relative;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);box-sizing:border-box}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px}
+.core{width:30px;height:30px;border-radius:50%;border:3px solid var(--acc);box-shadow:0 0 14px var(--acc),inset 0 0 8px var(--acc)}
+.core.busy{animation:p .8s ease-in-out infinite}
+@keyframes p{50%{opacity:.35}}
+h1{font-size:17px;letter-spacing:.3em;margin:0;flex:1}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 11px;cursor:pointer}
+button.pri{background:var(--acc);color:#04121d;border-color:var(--acc);font-weight:600}
+button.on{border-color:var(--acc);color:var(--acc)}
+#log{flex:none;max-height:34vh;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px;max-width:820px;width:100%;margin:auto auto 0;box-sizing:border-box}
+#sphere{position:fixed;inset:0;width:100%;height:100%;z-index:0;touch-action:none}
+header,#log,form{position:relative;z-index:1}#panel{position:relative;z-index:2}
+#cam{position:fixed;right:12px;top:calc(env(safe-area-inset-top,0px) + 58px);width:112px;height:84px;object-fit:cover;transform:scaleX(-1);border-radius:10px;border:1px solid var(--line);opacity:.75;z-index:1;display:none}
+#hs{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 54px);text-align:center;font-size:12px;color:var(--mute);z-index:1;pointer-events:none}
+.m{padding:10px 14px;border-radius:14px;background:var(--bubble);max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.me{align-self:flex-end;background:var(--acc);color:#04121d}
+form{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line);max-width:820px;width:100%;margin:0 auto;box-sizing:border-box}
+input,textarea{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-sizing:border-box}
+#t{flex:1;min-width:0}
+#panel{display:none;border-bottom:1px solid var(--line);padding:12px 14px;background:var(--panel);max-height:50vh;overflow-y:auto}
+#panel.on{display:block}
+#panel label{display:block;font-size:13px;color:var(--mute);margin:8px 0 3px}
+#panel input,#panel textarea{width:100%}
+.fact{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line);font-size:14px}
+.fact span{flex:1}
+select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;box-sizing:border-box}
+</style>
+</head>
+<body>
+<canvas id="sphere"></canvas><video id="cam" playsinline muted></video><div id="hs"></div>
+<header><div class="core" id="core"></div><h1>JARVIS</h1><button id="hbtn" title="Hand tracking">✋</button><button id="vbtn" title="Speak replies">🔊</button><button id="sbtn">Brain</button></header>
+<div id="panel">
+  <label>AI provider</label><select id="prov"></select>
+  <label>API base URL</label><input type="text" id="base" placeholder="https://…">
+  <label>Model</label><input type="text" id="model" placeholder="model name">
+  <label>Small model for memory and summaries (optional, defaults to the main model)</label><input type="text" id="small">
+  <label>API key (stays in this browser, sent only to the provider above)</label><input type="password" id="key">
+  <label>What should Jarvis call you?</label>
+  <input type="text" id="name" placeholder="e.g. Sir, Alex">
+  <label>Personality and standing instructions</label>
+  <textarea id="persona" rows="4"></textarea>
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="srch" style="width:auto"> Let Jarvis search the web when it needs current information (Anthropic only)</label>
+  <div style="display:flex;gap:8px;margin-top:10px"><button class="pri" id="save">Save</button><button id="clr">Clear chat</button></div>
+  <label>Memory (what Jarvis has learned about you)</label>
+  <div id="facts"></div>
+  <div style="display:flex;gap:8px;margin-top:8px"><input type="text" id="nf" placeholder="Add a fact manually"><button id="addf">Add</button></div>
+</div>
+<div id="log"></div>
+<form id="f">
+  <button type="button" id="mic" hidden>🎤</button>
+  <input type="text" id="t" placeholder="Ask Jarvis…" autocomplete="off">
+  <button class="pri" type="submit">Send</button>
+</form>
+<script>
+const $=id=>document.getElementById(id);
+const S={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const DEFAULT_PERSONA="You are JARVIS, a calm, dry-witted, highly capable personal AI. Be concise and direct, like a trusted chief of staff. Think carefully before answering, ask a clarifying question only when truly needed, and say plainly when you don’t know something. Prefer short paragraphs; no markdown headings.";
+let key="",uname=S.get("jv_name",""),persona=S.get("jv_persona",DEFAULT_PERSONA),facts=S.get("jv_facts",[]),hist=S.get("jv_hist",[]),speak=S.get("jv_speak",false),summary=S.get("jv_sum",""),search=S.get("jv_search",true);
+$("srch").checked=search;
+const PRESETS={
+ anthropic:{n:"Anthropic (Claude)",kind:"anthropic",base:"https://api.anthropic.com",model:"claude-sonnet-5-5",small:"claude-haiku-5-5"},
+ openai:{n:"OpenAI",kind:"openai",base:"https://api.openai.com/v1",model:"gpt-4o",small:"gpt-4o-mini"},
+ gemini:{n:"Google Gemini",kind:"gemini",base:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-2.5-flash",small:""},
+ openrouter:{n:"OpenRouter (hundreds of models)",kind:"openai",base:"https://openrouter.ai/api/v1",model:"openai/gpt-4o",small:"openai/gpt-4o-mini"},
+ groq:{n:"Groq",kind:"openai",base:"https://api.groq.com/openai/v1",model:"llama-3.3-70b-versatile",small:""},
+ ollama:{n:"Ollama (local)",kind:"openai",base:"http://localhost:11434/v1",model:"llama3.1",small:""},
+ custom:{n:"Other (OpenAI-compatible)",kind:"openai",base:"",model:"",small:""}};
+let cfg=S.get("jv_cfg",null)||Object.assign({preset:"anthropic"},PRESETS.anthropic);
+let keys=S.get("jv_keys",{});const oldKey=S.get("jv_key","");if(oldKey&&!keys.anthropic){keys.anthropic=oldKey;S.set("jv_keys",keys)}
+if(!PRESETS[cfg.preset])cfg=Object.assign({preset:"anthropic"},PRESETS.anthropic);
+const sel=$("prov");Object.keys(PRESETS).forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=PRESETS[k].n;sel.appendChild(o)});
+function loadCfg(){sel.value=cfg.preset;$("base").value=cfg.base;$("model").value=cfg.model;$("small").value=cfg.small||"";key=keys[cfg.preset]||"";$("key").value=key}
+sel.onchange=()=>{const p=PRESETS[sel.value];cfg={preset:sel.value,kind:p.kind,base:p.base,model:p.model,small:p.small};loadCfg()};
+function saveCfg(){cfg.base=$("base").value.trim().replace(/\/+$/,"");cfg.model=$("model").value.trim();cfg.small=$("small").value.trim();key=$("key").value.trim();keys[cfg.preset]=key;S.set("jv_cfg",cfg);S.set("jv_keys",keys)}
+loadCfg();$("name").value=uname;$("persona").value=persona;
+function renderFacts(){const el=$("facts");el.textContent="";if(!facts.length){el.textContent="Nothing yet. Jarvis learns as you talk.";el.style.fontSize="14px";return}
+ facts.forEach((f,i)=>{const d=document.createElement("div");d.className="fact";const s=document.createElement("span");s.textContent=f;const b=document.createElement("button");b.textContent="✕";b.onclick=()=>{facts.splice(i,1);S.set("jv_facts",facts);renderFacts()};d.append(s,b);el.appendChild(d)})}
+renderFacts();
+$("sbtn").onclick=()=>$("panel").classList.toggle("on");
+$("save").onclick=()=>{saveCfg();uname=$("name").value.trim();persona=$("persona").value.trim()||DEFAULT_PERSONA;S.set("jv_name",uname);S.set("jv_persona",persona);search=$("srch").checked;S.set("jv_search",search);$("panel").classList.remove("on")};
+$("clr").onclick=()=>{hist=[];summary="";S.set("jv_sum","");S.set("jv_hist",hist);$("log").textContent="";greet()};
+$("addf").onclick=()=>{const v=$("nf").value.trim();if(!v)return;facts.push(v);S.set("jv_facts",facts);$("nf").value="";renderFacts()};
+function bubble(text,me){const m=document.createElement("div");m.className="m"+(me?" me":"");m.textContent=text;$("log").appendChild(m);m.scrollIntoView({block:"end"});return m}
+function greet(){bubble("At your service"+(uname?", "+uname:"")+". Tap ✋ to control the sphere with your hand: move to turn it, pinch to zoom. Open Brain to add your API key.")}
+hist.forEach(h=>bubble(h.content,h.role==="user"));if(!hist.length)greet();
+// Voice
+const vb=$("vbtn");const upd=()=>vb.classList.toggle("on",speak);upd();
+vb.onclick=()=>{speak=!speak;S.set("jv_speak",speak);upd();if(!speak)speechSynthesis.cancel()};
+function say(t){if(!speak||!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1.02;speechSynthesis.speak(u)}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,on=false;
+if(SR){$("mic").hidden=false;rec=new SR();rec.lang="en-US";
+ rec.onresult=e=>{$("t").value=e.results[0][0].transcript;$("f").requestSubmit()};
+ rec.onend=()=>{on=false;$("mic").textContent="🎤"}}
+$("mic").onclick=()=>{if(!rec)return;if(on){rec.stop();return}speechSynthesis&&speechSynthesis.cancel();try{rec.start();on=true;$("mic").textContent="⏹"}catch(e){}};
+// Brain
+function system(){
+ const now=new Date().toLocaleString([], {dateStyle:"full",timeStyle:"short"});
+ return persona+"\n\nCurrent date and time: "+now+"."+(uname?"\nAddress the user as "+uname+".":"")+
+ (summary?"\n\nSummary of earlier conversation:\n"+summary:"")+(facts.length?"\n\nThings you remember about the user (use naturally, never recite unprompted):\n- "+facts.join("\n- "):"")}
+async function learn(user,reply){
+ try{const t=(await complete("You maintain a memory of durable facts about a user (name, preferences, people, projects, routines, goals). Given known facts and the latest exchange, return ONLY a JSON array of NEW short facts worth remembering long-term, written in third person. Return [] if none. Never store secrets, passwords or one-off requests.","Known facts:\n"+(facts.join("\n")||"none")+"\n\nUser said: "+user+"\nAssistant replied: "+reply)).replace(/```json|```/g,"").trim();
+  const arr=JSON.parse(t.slice(t.indexOf("["),t.lastIndexOf("]")+1));if(Array.isArray(arr)){arr.forEach(f=>{if(typeof f==="string"&&f&&!facts.includes(f))facts.push(f)});facts=facts.slice(-60);S.set("jv_facts",facts);renderFacts()}}catch(e){}}
+function recent(){let a=hist.slice(-24);while(a.length&&a[0].role!=="user")a.shift();
+ return a.map(h=>cfg.kind==="gemini"?{role:h.role==="user"?"user":"model",parts:[{text:h.content}]}:{role:h.role,content:h.content})}
+async function compact(){
+ if(hist.length<=30)return;
+ const old=hist.slice(0,20);let rest=hist.slice(20);while(rest.length&&rest[0].role!=="user")rest.shift();
+ try{const t=(await complete("You compress conversations. Merge the existing summary with the new messages into one updated summary under 250 words. Keep decisions, open tasks, facts and context needed to continue naturally. Output only the summary.","Existing summary:\n"+(summary||"none")+"\n\nMessages:\n"+old.map(h=>h.role+": "+h.content).join("\n"))).trim();
+  if(t){summary=t;S.set("jv_sum",summary);hist=rest;S.set("jv_hist",hist)}}catch(e){}}
+let busy=false;
+// Advanced calculator (safe parser, no eval)
+const FN={sin:Math.sin,cos:Math.cos,tan:Math.tan,asin:Math.asin,acos:Math.acos,atan:Math.atan,atan2:Math.atan2,sinh:Math.sinh,cosh:Math.cosh,tanh:Math.tanh,
+ sqrt:Math.sqrt,cbrt:Math.cbrt,abs:Math.abs,exp:Math.exp,ln:Math.log,log:Math.log10,log2:Math.log2,floor:Math.floor,ceil:Math.ceil,round:Math.round,
+ pow:Math.pow,min:Math.min,max:Math.max,deg:x=>x*180/Math.PI,rad:x=>x*Math.PI/180,mod:(a,b)=>a%b,
+ fact:n=>{if(n<0||n!==Math.floor(n)||n>170)throw Error("bad factorial");let r=1;for(let i=2;i<=n;i++)r*=i;return r},
+ gcd:(a,b)=>{a=Math.abs(a);b=Math.abs(b);while(b)[a,b]=[b,a%b];return a},
+ lcm:(a,b)=>Math.abs(a*b)/FN.gcd(a,b),
+ sum:(...a)=>a.reduce((x,y)=>x+y,0),mean:(...a)=>a.reduce((x,y)=>x+y,0)/a.length,
+ median:(...a)=>{a=[...a].sort((x,y)=>x-y);const h=a.length>>1;return a.length%2?a[h]:(a[h-1]+a[h])/2},
+ stdev:(...a)=>{const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/(a.length-1))},
+ nCr:(n,k)=>FN.fact(n)/(FN.fact(k)*FN.fact(n-k)),nPr:(n,k)=>FN.fact(n)/FN.fact(n-k)};
+const CONST={pi:Math.PI,e:Math.E,tau:2*Math.PI,phi:(1+Math.sqrt(5))/2};
+function calc(src){
+ const tk=src.replace(/\*\*/g,"^").match(/\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|[A-Za-z_][A-Za-z0-9_]*|[-+*\/^%!(),×÷]/g)||[];
+ let p=0;const peek=()=>tk[p],next=()=>tk[p++];
+ const ex=()=>{let v=tm();while(peek()==="+"||peek()==="-"){const o=next(),r=tm();v=o==="+"?v+r:v-r}return v};
+ const tm=()=>{let v=un();while(["*","/","%","×","÷"].includes(peek())){const o=next(),r=un();v=(o==="*"||o==="×")?v*r:(o==="/"||o==="÷")?v/r:v%r}return v};
+ const un=()=>{if(peek()==="-"){next();return -un()}if(peek()==="+"){next();return un()}return pw()};
+ const pw=()=>{let b=po();if(peek()==="^"){next();return Math.pow(b,un())}return b};
+ const po=()=>{let v=pr();while(peek()==="!"){next();v=FN.fact(v)}return v};
+ const pr=()=>{const t=next();if(t===undefined)throw Error("unexpected end");
+  if(/^[\d.]/.test(t))return parseFloat(t);
+  if(t==="("){const v=ex();if(next()!==")")throw Error("missing )");return v}
+  if(/^[A-Za-z_]/.test(t)){if(peek()==="("){next();const a=[];if(peek()!==")"){a.push(ex());while(peek()===","){next();a.push(ex())}}if(next()!==")")throw Error("missing )");
+    const f=FN[t]||FN[t.toLowerCase()];if(!f)throw Error("unknown function "+t);return f(...a)}
+   const c=CONST[t.toLowerCase()];if(c===undefined)throw Error("unknown name "+t);return c}
+  throw Error("unexpected "+t)};
+ const v=ex();if(p<tk.length)throw Error("unexpected "+tk[p]);return v}
+const CALC_TOOL={name:"calculator",description:"Exact advanced calculator. Use it for ANY arithmetic or math beyond trivial mental math. Supports + - * / ^ (or **) % (modulo) ! parentheses, constants pi e tau phi, and functions: sin cos tan asin acos atan atan2 sinh cosh tanh (radians; use rad(x) for degrees), sqrt cbrt abs exp ln log(base 10) log2 floor ceil round pow min max mod fact gcd lcm nCr nPr sum mean median stdev. Example: sqrt(2)*sin(rad(30))+nCr(10,3).",
+ input_schema:{type:"object",properties:{expression:{type:"string",description:"The expression to evaluate"},precision:{type:"integer",description:"Significant digits, default 14"}},required:["expression"]}};
+function runCalc(inp){try{const v=calc(String(inp.expression||""));if(!isFinite(v))throw Error("result is not finite");const n=Math.min(Math.max(inp.precision||14,1),21);return{ok:true,text:String(parseFloat(v.toPrecision(n)))}}catch(e){return{ok:false,text:"Error: "+e.message}}}
+// ---- Provider layer: Anthropic, OpenAI-compatible (OpenAI, OpenRouter, Groq, Ollama, …), Gemini ----
+const needKey=()=>!/^https?:\/\/(localhost|127\.|192\.168\.|10\.)/.test(cfg.base);
+const smallModel=()=>cfg.small||cfg.model;
+const aH=()=>({"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"});
+const oH=()=>Object.assign({"content-type":"application/json"},key?{Authorization:"Bearer "+key}:{});
+const gH=()=>({"content-type":"application/json","x-goog-api-key":key});
+async function ok(resp){if(!resp.ok){let t="";try{const d=await resp.json();t=(d.error&&(d.error.message||d.error))||JSON.stringify(d)}catch(e){t=resp.statusText}throw new Error(typeof t==="string"?t:JSON.stringify(t))}return resp}
+async function sse(resp,on){const rd=resp.body.getReader(),dec=new TextDecoder();let buf="";
+ while(true){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split("\n");buf=lines.pop();
+  for(const ln of lines){const l=ln.trim();if(!l.startsWith("data:"))continue;const p=l.slice(5).trim();if(!p||p==="[DONE]")continue;let j;try{j=JSON.parse(p)}catch(e){continue}on(j)}}}
+function show(m,st,t){st.out+=t;m.textContent=st.out;m.scrollIntoView({block:"end"})}
+async function complete(sys,user){
+ if(cfg.kind==="anthropic"){const d=await(await ok(await fetch(cfg.base+"/v1/messages",{method:"POST",headers:aH(),body:JSON.stringify({model:smallModel(),max_tokens:600,system:sys,messages:[{role:"user",content:user}]})}))).json();return d.content.map(x=>x.text||"").join("")}
+ if(cfg.kind==="openai"){const d=await(await ok(await fetch(cfg.base+"/chat/completions",{method:"POST",headers:oH(),body:JSON.stringify({model:smallModel(),messages:[{role:"system",content:sys},{role:"user",content:user}]})}))).json();return d.choices[0].message.content||""}
+ const d=await(await ok(await fetch(cfg.base+"/models/"+smallModel()+":generateContent",{method:"POST",headers:gH(),body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:[{role:"user",parts:[{text:user}]}]})}))).json();
+ return(((d.candidates||[])[0]||{}).content||{parts:[]}).parts.map(p=>p.text||"").join("")}
+// Anthropic (Claude): calculator + optional web search
+async function aTurn(msgs,m,st){
+ const tl=[CALC_TOOL].concat(search?[{type:"web_search_20250305",name:"web_search",max_uses:4}]:[]);
+ const resp=await ok(await fetch(cfg.base+"/v1/messages",{method:"POST",headers:aH(),body:JSON.stringify({model:cfg.model,max_tokens:2000,stream:true,system:system(),messages:msgs,tools:tl})}));
+ const B=[];let stop="";
+ await sse(resp,j=>{
+  if(j.type==="content_block_start"){const b=j.content_block;B[j.index]=b;
+   if(b.type==="text"){b.text=b.text||"";delete b.citations}
+   if(b.type==="tool_use"||b.type==="server_tool_use"){b._j="";if(!st.out)m.textContent=b.type==="server_tool_use"?"Searching the web…":"Calculating…"}}
+  else if(j.type==="content_block_delta"){const b=B[j.index];if(!b)return;
+   if(j.delta.type==="text_delta"){b.text+=j.delta.text;show(m,st,j.delta.text)}
+   else if(j.delta.type==="input_json_delta")b._j+=j.delta.partial_json}
+  else if(j.type==="content_block_stop"){const b=B[j.index];if(b&&b._j!==undefined){try{b.input=JSON.parse(b._j||"{}")}catch(e){b.input={}}delete b._j}}
+  else if(j.type==="message_delta"&&j.delta)stop=j.delta.stop_reason||stop});
+ const blocks=B.filter(Boolean);
+ if(stop==="tool_use"){
+  const res=blocks.filter(b=>b.type==="tool_use").map(b=>{const o=b.name==="calculator"?runCalc(b.input):{ok:false,text:"Unknown tool"};return{type:"tool_result",tool_use_id:b.id,content:o.text,...(o.ok?{}:{is_error:true})}});
+  msgs.push({role:"assistant",content:blocks});msgs.push({role:"user",content:res});return true}
+ if(stop==="pause_turn"){msgs.push({role:"assistant",content:blocks});return true}
+ return false}
+// OpenAI-compatible: calculator via function calling
+const oTools=[{type:"function",function:{name:"calculator",description:CALC_TOOL.description,parameters:CALC_TOOL.input_schema}}];
+async function oTurn(msgs,m,st){
+ const resp=await ok(await fetch(cfg.base+"/chat/completions",{method:"POST",headers:oH(),body:JSON.stringify({model:cfg.model,stream:true,messages:[{role:"system",content:system()}].concat(msgs),tools:oTools})}));
+ let text="";const calls=[];
+ await sse(resp,j=>{const c=j.choices&&j.choices[0];if(!c)return;const d=c.delta||{};
+  if(d.content){text+=d.content;show(m,st,d.content)}
+  (d.tool_calls||[]).forEach(t=>{const i=t.index||0;const x=calls[i]||(calls[i]={id:"",name:"",args:""});if(t.id)x.id=t.id;
+   if(t.function){if(t.function.name)x.name+=t.function.name;if(t.function.arguments)x.args+=t.function.arguments}if(!st.out)m.textContent="Calculating…"})});
+ const cl=calls.filter(Boolean);if(!cl.length)return false;
+ cl.forEach((c,i)=>{if(!c.id)c.id="call_"+i});
+ msgs.push({role:"assistant",content:text||null,tool_calls:cl.map(c=>({id:c.id,type:"function",function:{name:c.name,arguments:c.args||"{}"}}))});
+ cl.forEach(c=>{let a={};try{a=JSON.parse(c.args||"{}")}catch(e){}msgs.push({role:"tool",tool_call_id:c.id,content:c.name==="calculator"?runCalc(a).text:"Unknown tool"})});
+ return true}
+// Google Gemini: calculator via function calling
+const gTools=[{functionDeclarations:[{name:"calculator",description:CALC_TOOL.description,parameters:{type:"OBJECT",properties:{expression:{type:"STRING",description:"The expression to evaluate"},precision:{type:"INTEGER",description:"Significant digits, default 14"}},required:["expression"]}}]}];
+async function gTurn(msgs,m,st){
+ const resp=await ok(await fetch(cfg.base+"/models/"+cfg.model+":streamGenerateContent?alt=sse",{method:"POST",headers:gH(),body:JSON.stringify({systemInstruction:{parts:[{text:system()}]},contents:msgs,tools:gTools})}));
+ const parts=[];
+ await sse(resp,j=>{const ps=(((j.candidates||[])[0]||{}).content||{}).parts||[];
+  ps.forEach(p=>{parts.push(p);if(p.text&&!p.thought)show(m,st,p.text);if(p.functionCall&&!st.out)m.textContent="Calculating…"})});
+ const fc=parts.filter(p=>p.functionCall);if(!fc.length)return false;
+ msgs.push({role:"model",parts});
+ msgs.push({role:"user",parts:fc.map(p=>({functionResponse:{name:p.functionCall.name,response:{result:p.functionCall.name==="calculator"?runCalc(p.functionCall.args||{}).text:"Unknown tool"}}}))});
+ return true}
+const TURN={anthropic:aTurn,openai:oTurn,gemini:gTurn};
+$("f").onsubmit=async ev=>{ev.preventDefault();const q=$("t").value.trim();if(!q||busy)return;
+ if((needKey()&&!key)||!cfg.model||!cfg.base){bubble("I need a provider, model and API key first. Open Brain.");$("panel").classList.add("on");return}
+ $("t").value="";bubble(q,true);hist.push({role:"user",content:q});
+ const m=bubble("…");busy=true;$("core").classList.add("busy");const st={out:""};
+ try{
+  const msgs=recent();
+  for(let i=0;i<6;i++){
+   const again=await TURN[cfg.kind](msgs,m,st);
+   if(!again)break;
+   if(st.out&&!/\s$/.test(st.out))st.out+=" "}
+  const out=st.out.trim()||"(no reply)";m.textContent=out;hist.push({role:"assistant",content:out});hist=hist.slice(-60);S.set("jv_hist",hist);say(out);learn(q,out);compact();
+ }catch(e){m.textContent="Error: "+(e.message||"try again.");hist.pop()}
+ busy=false;$("core").classList.remove("busy")};
+
+// ---- The sphere ----
+const cv=$("sphere"),c2=cv.getContext("2d"),N=720,P=new Float32Array(N*3);
+for(let i=0;i<N;i++){const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),a=i*2.399963;P[i*3]=Math.cos(a)*r;P[i*3+1]=y;P[i*3+2]=Math.sin(a)*r}
+let W=0,H=0,dpr=1,rotX=-.3,rotY=0,zoom=1,tz=1,col="#2fd0ff",fr=0,hands=[];
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function fit(){dpr=window.devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr}
+addEventListener("resize",fit);fit();
+function proj(x,y,z,t,i,lvl){
+ const cs=Math.cos(rotY),sn=Math.sin(rotY),x1=x*cs+z*sn,z1=-x*sn+z*cs,cx_=Math.cos(rotX),sx_=Math.sin(rotX),y1=y*cx_-z1*sx_,z2=y*sx_+z1*cx_;
+ const w=1+lvl*.05*Math.sin(t*5+i*.9),f=1.6/(1.6-.5*z2);return[x1*w*f,y1*w*f,z2]}
+function frame(ms){const t=ms/1000;fr++;if(fr%120===1)col=getComputedStyle(document.documentElement).getPropertyValue("--acc").trim()||col;
+ detect();zoom+=(tz-zoom)*.12;if(!handOn&&!ptr.size)rotY+=.0025;
+ const lvl=busy?1:(window.speechSynthesis&&speechSynthesis.speaking?.7:0);
+ const top=document.querySelector("header").getBoundingClientRect().bottom,bot=Math.min($("log").getBoundingClientRect().top,$("f").getBoundingClientRect().top);
+ const cxx=W/2,cyy=(top+bot)/2,R=Math.max(60,Math.min(W*.4,(bot-top)*.4))*zoom*(1+.015*Math.sin(t*1.6)+.03*lvl*Math.sin(t*7));
+ c2.setTransform(dpr,0,0,dpr,0,0);c2.clearRect(0,0,W,H);c2.fillStyle=col;c2.strokeStyle=col;
+ for(let k=3;k>0;k--){c2.globalAlpha=.035;c2.beginPath();c2.arc(cxx,cyy,R*(1+k*.18),0,7);c2.fill()}
+ for(let i=0;i<N;i++){const q=proj(P[i*3],P[i*3+1],P[i*3+2],t,i,lvl),d=(q[2]+1)/2;
+  c2.globalAlpha=.12+.88*d;c2.beginPath();c2.arc(cxx+q[0]*R,cyy+q[1]*R,.6+1.6*d,0,7);c2.fill()}
+ c2.lineWidth=1;
+ for(let k=0;k<3;k++){const tl=k*1.0472+.4;c2.globalAlpha=.3;c2.beginPath();
+  for(let a=0;a<=72;a++){const th=a/72*6.2832,x=Math.cos(th)*1.14,y0=Math.sin(th)*1.14,y=y0*Math.cos(tl),z=y0*Math.sin(tl),q=proj(x,y,z,t,0,0);
+   a?c2.lineTo(cxx+q[0]*R,cyy+q[1]*R):c2.moveTo(cxx+q[0]*R,cyy+q[1]*R)}c2.stroke()}
+ c2.globalAlpha=.55+.25*Math.sin(t*3);c2.beginPath();c2.arc(cxx,cyy,R*.09*(1+.4*lvl*Math.sin(t*9)),0,7);c2.fill();
+ hands.forEach(h=>{c2.globalAlpha=.7;h.forEach((p,i)=>{c2.beginPath();c2.arc((1-p.x)*W,p.y*H,i===4||i===8?6:2.5,0,7);c2.fill()});
+  c2.globalAlpha=.6;c2.beginPath();c2.moveTo((1-h[4].x)*W,h[4].y*H);c2.lineTo((1-h[8].x)*W,h[8].y*H);c2.stroke()});
+ c2.globalAlpha=1;requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+// Touch / mouse fallback: drag to turn, pinch or wheel to zoom
+const ptr=new Map();let lastPd=0;
+cv.addEventListener("pointerdown",e=>{ptr.set(e.pointerId,{x:e.clientX,y:e.clientY});try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+cv.addEventListener("pointermove",e=>{const p=ptr.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+ if(ptr.size===1){rotY+=dx*.008;rotX=clamp(rotX+dy*.008,-1.4,1.4)}
+ else if(ptr.size===2){const [a,b]=[...ptr.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(lastPd)tz=clamp(tz*d/lastPd,.4,2.6);lastPd=d}});
+["pointerup","pointercancel"].forEach(n=>cv.addEventListener(n,e=>{ptr.delete(e.pointerId);lastPd=0}));
+cv.addEventListener("wheel",e=>{e.preventDefault();tz=clamp(tz*Math.exp(-e.deltaY*.001),.4,2.6)},{passive:false});
+// ---- Camera hand tracking (MediaPipe) ----
+let handOn=false,landmarker=null,lastT=-1,prevP=null,prevD=0;const vid=$("cam"),hs=$("hs");
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),mid=h=>({x:(h[0].x+h[9].x)/2,y:(h[0].y+h[9].y)/2});
+function detect(){if(!handOn||!landmarker||vid.readyState<2||vid.currentTime===lastT)return;lastT=vid.currentTime;
+ let r;try{r=landmarker.detectForVideo(vid,performance.now())}catch(e){return}
+ hands=r.landmarks||[];
+ if(hands.length===1){const h=hands[0],m=mid(h),x=1-m.x,y=m.y;
+  if(prevP){const dx=x-prevP.x,dy=y-prevP.y;if(Math.abs(dx)>.002)rotY+=dx*5;if(Math.abs(dy)>.002)rotX=clamp(rotX+dy*4,-1.4,1.4)}
+  prevP={x,y};prevD=0;const pd=dist(h[4],h[8])/Math.max(dist(h[0],h[9]),.01);tz=clamp(.4+(pd-.1)*1.8,.4,2.6)}
+ else if(hands.length>=2){const d=dist(mid(hands[0]),mid(hands[1]));if(prevD)tz=clamp(tz*d/prevD,.4,2.6);prevD=d;prevP=null}
+ else{prevP=null;prevD=0}}
+async function stopHands(){handOn=false;hands=[];prevP=null;prevD=0;if(vid.srcObject){vid.srcObject.getTracks().forEach(t=>t.stop());vid.srcObject=null}vid.style.display="none";$("hbtn").classList.remove("on");hs.textContent=""}
+async function startHands(){
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){hs.textContent="The camera needs a secure page (https). Host this file, e.g. on GitHub Pages.";return}
+ try{hs.textContent="Starting camera…";
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:640,height:480},audio:false});
+  vid.srcObject=stream;await vid.play();vid.style.display="block";
+  if(!landmarker){hs.textContent="Loading hand tracking…";
+   const V="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14",mod=await import(V+"/+esm"),fs=await mod.FilesetResolver.forVisionTasks(V+"/wasm");
+   const base={modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"};
+   try{landmarker=await mod.HandLandmarker.createFromOptions(fs,{baseOptions:Object.assign({delegate:"GPU"},base),runningMode:"VIDEO",numHands:2})}
+   catch(e){landmarker=await mod.HandLandmarker.createFromOptions(fs,{baseOptions:base,runningMode:"VIDEO",numHands:2})}}
+  handOn=true;$("hbtn").classList.add("on");hs.textContent="Move your hand to turn · pinch to zoom · two hands apart/together to zoom";setTimeout(()=>{if(handOn)hs.textContent=""},6000)
+ }catch(e){stopHands();hs.textContent="Hand tracking failed: "+(e.name==="NotAllowedError"?"camera permission denied.":(e.message||"try again."))}}
+$("hbtn").onclick=()=>handOn?stopHands():startHands();
+</script>
+</body>
+</html>
